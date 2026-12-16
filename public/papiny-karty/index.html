@@ -109,6 +109,8 @@ footer{color:#354756;opacity:1;margin-inline:2px}
 article{box-shadow:0 1px 0 #c1a381,0 3px 0 #f9edd6,0 4px 0 #c2a783,0 6px 0 #fff5e3,0 7px 0 #725e4526,0 15px 29px -12px #43322354,0 2px 11px #43322315}
 figure{background:#e8d7b9}
 figure>div{transition:opacity var(--dissolve,.48s) ease}
+figure.instant>div{transition:none}
+#next:disabled{cursor:default;opacity:.32;background:none}
 #caption.quiet p{font-style:italic;font-size:clamp(24px,3vw,35px);color:#71452d}
 #caption.quiet .who{display:none}
 @media(prefers-reduced-motion:reduce){body,figure>div,select{transition:none}}
@@ -132,7 +134,7 @@ figure>div{transition:opacity var(--dissolve,.48s) ease}
  #caption.endcard p{font-size:21px}#bookmarkNote{font-size:11px}
 }
 @media(prefers-reduced-motion:no-preference){
- #caption.endcard:not(.chapterbreak){animation:finish 1.8s ease both}
+ figure:not(.instant)+.side #caption.endcard:not(.chapterbreak){animation:finish 1.8s ease both}
  @keyframes finish{from{opacity:0}to{opacity:1}}
 }
 /* Keep the paper, the animated scene, and transport controls on separate layers.
@@ -334,7 +336,8 @@ function light(key){
 }
 chapterTitles.forEach((title,i)=>chap.add(new Option(title,i)));
 chap.onchange=()=>seek(times[+chap.value]);
-let active=-1,line=-2,started=false,raf,layer=1;
+let active=-1,line=-2,started=false,raf,layer=1,shown=1;
+const figure=$('figure'),nextButton=$('#next');
 const atmosphere=createAtmosphere();let drawAir;
 const frames=[0,1].map(()=>{let d=$('figure').appendChild(document.createElement('div'));d.appendChild(new Image());return d});
 const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
@@ -347,14 +350,19 @@ const upcoming=new Image();
 upcoming.fetchPriority='low';
 const note=document.createElement('small');
 note.id='bookmarkNote';cap.appendChild(note);
-let held=0,lastTime=0,pending=null,canSave=true,posted=-1;
+let held=0,lastTime=0,pending=null,canSave=true,posted=-1,target=null;
+// Pin the picture and caption to the chosen time while paused or buffering.
+// WebKit can emit a late timeupdate from the old audio position after a pause.
+const position=()=>target??audio.currentTime;
+const lastTick=duration-Number(range.step)/2;
+const finished=()=>(target===null&&audio.ended)||(audio.paused&&position()>=lastTick);
 function save(force=false){
  if(!started||!canSave||pending!==null)return;
- const t=audio.currentTime;
+ const t=position();
  if(!force&&posted===Math.floor(t))return;
  posted=Math.floor(t);
  try{
-   if(audio.ended||t<.5||t>=shots.at(-1).t)localStorage.removeItem(bookmarkKey);
+   if(finished()||t<.5||t>=shots.at(-1).t)localStorage.removeItem(bookmarkKey);
    else localStorage.setItem(bookmarkKey,JSON.stringify({t,held}))
  }catch{canSave=false}
 }
@@ -373,7 +381,7 @@ function restore(){
 const elapsed=$('#elapsed');
 let lastProgress=-1,lastStamp='',lastAction='';
 function updateProgress(t){
- const stamp=clock(audio.ended?Math.round(duration):t);
+ const stamp=clock(finished()?Math.round(duration):t);
  if(stamp!==lastStamp){
    lastStamp=stamp;
    elapsed.textContent=stamp;
@@ -388,13 +396,27 @@ function updateProgress(t){
  }
 }
 function paint(){
- const t=audio.currentTime,i=Math.max(0,lines.findLastIndex(l=>l.t<=t+.002)),s=Math.max(0,shots.findLastIndex(l=>l.t<=t+.002));
+ const t=position(),i=Math.max(0,lines.findLastIndex(l=>l.t<=t+.002)),s=Math.max(0,shots.findLastIndex(l=>l.t<=t+.002));
  if(active!==s){
-   const key=shots[s].art;layer=1-layer;const f=frames[layer],im=f.firstChild;
+   const cut=active<0||audio.paused||audio.seeking||target!==null;
+   const key=shots[s].art;layer=1-shown;const f=frames[layer],im=f.firstChild;
+   active=s;
+   nextButton.disabled=s===shots.length-1;
    light(key);drawAir=atmosphere.build(f,key);
-   im.style.objectPosition=({'09-1':'100% 50%','04-1':'42% 50%'})[key]||'50% 50%';im.alt=names[key];im.src=get(key);f.style.opacity=1;f.setAttribute('aria-hidden','false');
-   frames[1-layer].style.opacity=0;frames[1-layer].setAttribute('aria-hidden','true');active=s;
+   // Keep the last complete image in view while loading the requested one.
+   // Rapid seeks reuse the hidden layer, never the one currently on screen.
+   im.onload=()=>{
+     if(s!==active||!im.complete||!im.naturalWidth)return;
+     im.onload=null;
+     figure.classList.toggle('instant',cut||audio.paused||audio.seeking);
+     f.style.opacity=1;f.setAttribute('aria-hidden','false');
+     frames[shown].style.opacity=0;frames[shown].setAttribute('aria-hidden','true');
+     shown=layer
+   };
+   im.style.objectPosition=({'09-1':'100% 50%','04-1':'42% 50%'})[key]||'50% 50%';
+   im.alt=names[key];im.src=get(key);
    if(shots[s+1]) upcoming.src=get(shots[s+1].art);
+   if(im.complete&&im.naturalWidth)im.onload();
    chap.value=times.findLastIndex(q=>q<=t+.002);$('#part').textContent=(+chap.value+1)+' / 3';
  }
  const im=frames[layer].firstChild,part=Math.max(0,Math.min(1,(t-shots[s].t)/((shots[s+1]?.t||duration)-shots[s].t)));
@@ -423,8 +445,9 @@ function paint(){
 
 }
 function sync(){
- const paused=audio.paused||audio.ended;
- const action=audio.ended?'Сначала':paused?(held?'Дальше':started?'Продолжить':'Слушать'):'Пауза';
+ const end=finished(),paused=audio.paused||end;
+ if(paused||target!==null)figure.classList.add('instant');
+ const action=end?'Сначала':paused?(held?'Дальше':started?'Продолжить':'Слушать'):'Пауза';
  if(lastAction!==action){
  lastAction=action;
  toggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+(paused?'M4 2L22 12 4 22Z':'M4 3h6v18H4zM14 3h6v18h-6z')+'"/></svg>'+action;
@@ -432,7 +455,7 @@ function sync(){
  paint()
 }
 function tick(){
- const t=audio.currentTime;
+ const t=position();
  // Detect only natural crossings. Scrubbing and chapter selection bypass the stop.
  const n=stops.findIndex(point=>lastTime<point&&t>=point);
  if(!held&&n!==-1&&!audio.ended){
@@ -442,28 +465,48 @@ function tick(){
 }
 function loop(){tick();if(!audio.paused&&!audio.ended)raf=requestAnimationFrame(loop)}
 function seek(t,stop=0){
- started=true;t=Math.max(0,Math.min(duration,t));
- if(!audio.readyState){pending=[t,stop];audio.load();return}
- held=stop;line=-2;lastTime=t;
- audio.currentTime=t;save(true);sync()
+ started=true;
+ target=t>=lastTick?duration:Math.max(0,t);
+ held=stop;line=-2;lastTime=target;
+ if(!audio.readyState){
+   const first=pending===null;
+   pending=[target,stop];sync();
+   if(first)audio.load();
+   return
+ }
+ // The encoded MP3 and the script have slightly different duration precision.
+ audio.currentTime=target===duration&&Number.isFinite(audio.duration)?audio.duration:target;
+ save(true);sync();
+ if(!audio.paused&&!audio.seeking)target=null
 }
 function play(){
- if(audio.ended||audio.currentTime>=duration-.005){audio.pause();seek(0)}
+ if(finished()){audio.pause();seek(0)}
  else if(!audio.paused)return audio.pause();
  else if(held)seek(held===1?times[1]:stops[1]+.01);
+ else if(target!==null&&!pending&&!audio.seeking&&Math.abs(audio.currentTime-target)>.002)audio.currentTime=target;
  started=true;audio.play().catch(()=>{lastAction='';toggle.textContent='Повторить'})
 }
 audio.onloadedmetadata=()=>{if(pending!==null){const next=pending;pending=null;seek(...next)}};
-audio.onplay=()=>{if(held)seek(held===1?times[1]:stops[1]+.01);sync();cancelAnimationFrame(raf);loop()};
-audio.onpause=()=>{cancelAnimationFrame(raf);sync();save(true)};
-audio.onseeked=sync;
-audio.onended=()=>{sync();save(true)};
+audio.onplay=()=>{
+ if(held)seek(held===1?times[1]:stops[1]+.01);
+ if(!audio.seeking&&!pending)target=null;
+ sync();cancelAnimationFrame(raf);loop()
+};
+audio.onpause=()=>{
+ if(!audio.paused)return;
+ cancelAnimationFrame(raf);
+ if(target===null&&!audio.ended)target=Math.max(lastTime,audio.currentTime);
+ sync();save(true)
+};
+audio.onseeked=()=>{if(!audio.seeking&&!audio.paused){target=null;sync()}};
+audio.onended=()=>{if(audio.ended){target=null;sync();save(true)}};
 audio.ontimeupdate=()=>{if(!audio.paused)tick();else paint()};
 window.addEventListener('pagehide',()=>save(true));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save(true)});
 range.oninput=()=>seek(+range.value);toggle.onclick=play;
-$('#prev').onclick=()=>seek(active<=1?0:shots[active-1].t);$('#next').onclick=()=>held?play():seek(shots[active+1]?.t??duration);
-document.onkeydown=e=>{if(e.target.matches('input,button,select'))return;if(e.code==='Space'){e.preventDefault();play()}else if(e.key==='ArrowLeft')seek(audio.currentTime-5);else if(e.key==='ArrowRight')seek(audio.currentTime+5)};
+$('#prev').onclick=()=>seek(active<=1?0:shots[active-1].t);
+nextButton.onclick=()=>{if(held)play();else if(shots[active+1])seek(shots[active+1].t)};
+document.onkeydown=e=>{if(e.target.matches('input,button,select'))return;if(e.code==='Space'){e.preventDefault();play()}else if(e.key==='ArrowLeft')seek(position()-5);else if(e.key==='ArrowRight'&&!finished())seek(position()+5)};
 function resize(){
  const margin=Math.max(0,$('main').getBoundingClientRect().top-9);
  $('.sprig').style.maxWidth=(margin<34?0:margin*250/106)+'px';

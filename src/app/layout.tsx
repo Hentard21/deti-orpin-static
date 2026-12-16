@@ -2,31 +2,11 @@ import '../../styles/globals.css';
 import '../../styles/programme.css';
 import '../../styles/book.css';
 import type { Metadata } from 'next';
-import { Montserrat, Inter } from 'next/font/google';
+import '../../styles/fonts.css';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import { Providers } from './providers';
 import { PERF_BOOTSTRAP_SCRIPT } from '@/lib/performance-mode';
-
-/* Веса — только реально используемые в разметке:
-   Montserrat (заголовки, .font-heading): semibold 600, bold 700, extrabold 800 (логотип в шапке).
-   Inter (основной текст): regular 400, medium 500, semibold 600, bold 700.
-   display: 'swap' — текст сразу отображается системным fallback, шрифт не блокирует рендер. */
-const montserrat = Montserrat({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['600', '700', '800'],
-  variable: '--font-montserrat',
-  display: 'swap',
-  fallback: ['Arial', 'Helvetica', 'sans-serif'],
-});
-
-const inter = Inter({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['400', '500', '600', '700'],
-  variable: '--font-inter',
-  display: 'swap',
-  fallback: ['Arial', 'Helvetica', 'sans-serif'],
-});
 
 export const metadata: Metadata = {
   title: 'Диалог поколений. Герои и дети',
@@ -43,7 +23,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ru" className={`${montserrat.variable} ${inter.variable}`} suppressHydrationWarning>
+    <html lang="ru" suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
